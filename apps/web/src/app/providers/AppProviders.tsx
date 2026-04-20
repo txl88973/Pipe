@@ -1,0 +1,73 @@
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
+import { useEffect, type PropsWithChildren } from 'react';
+import { useAuthStore } from '../../features/auth';
+import { createAlarmSocketClient } from '../../services/websocket/alarmSocket';
+import { useUIStore } from '../store/uiStore';
+
+/* 
+全局能力注入层，把一些全局可用的能力包在应用外面，让里面所有组件都能用
+提供 React Query 的全局服务端状态能力
+把 W ebSocket 告警流桥接到前端状态系统里*/
+
+// QueryClient 全局单例：统一管理服务端状态缓存、失效与重拉。全应用共享一份的实例
+const queryClient = new QueryClient();
+
+/**
+ * 告警 WS -> 前端 状态桥接器
+ *
+ * 逻辑：
+ * 1) 登录后建立告警 WebSocket 连接
+ * 2) 收到告警事件后让 alarms 查询失效并重拉
+ * 3) 若是新告警，联动右侧详情与场景高亮
+ */
+function AlarmStreamBridge() {
+  const queryClient = useQueryClient();// 拿到react query的全局查询客户端
+  const accessToken = useAuthStore((state) => state.accessToken);// 从鉴权store里拿登录token
+  const setHighlightedAlarmId = useUIStore((state) => state.setHighlightedAlarmId);
+  const setSelectedEntity = useUIStore((state) => state.setSelectedEntity);
+  const setDetailDrawerOpen = useUIStore((state) => state.setDetailDrawerOpen);
+
+  useEffect(() => {
+    if (!accessToken) {
+      return;
+    }
+
+    // 拿着当前登录用户的 accessToken，去连接后端告警 WebSocket 服务，并注册一个收到告警消息时的处理函数。
+    const socketClient = createAlarmSocketClient(accessToken, {
+      // 事件回调
+      onAlarmEvent: ({ event, data }) => {
+        // WS 只做“有变化”通知，权威数据仍由 HTTP 查询返回。
+        void queryClient.invalidateQueries({ queryKey: ['alarms'] });// 告诉react query，['alarms'] 这类查询缓存失效了，请按需重新拉最新数据。
+
+        // 新告警到达时，给用户一个明确可见的 UI 联动。事件驱动UI
+        if (event === 'alarm_created') {
+          setHighlightedAlarmId(data.id);
+          setSelectedEntity({ type: data.targetType, id: data.targetId });
+          setDetailDrawerOpen(true);
+        }
+      },
+    });
+
+    return () => {
+      socketClient.close();// 关闭旧连接防止泄露
+    };
+  }, [accessToken, queryClient, setDetailDrawerOpen, setHighlightedAlarmId, setSelectedEntity]);
+
+  return null;
+}
+
+/**
+ * 全局 Provider 组合
+ *
+ * 当前包含：
+ * - QueryClientProvider：服务端状态层，把react query能力提供给整个应用
+ * - AlarmStreamBridge：实时告警桥接层
+ */
+export function AppProviders({ children }: PropsWithChildren) {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <AlarmStreamBridge />
+      {children}
+    </QueryClientProvider>
+  );
+}

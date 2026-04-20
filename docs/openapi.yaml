@@ -1,0 +1,848 @@
+openapi: 3.0.3
+info:
+  title: PipeOps API
+  version: 0.1.0
+  description: PipeOps Workbench backend API contract
+servers:
+  - url: http://localhost:13001/api/v1
+
+tags:
+  - name: Auth
+  - name: Pipelines
+  - name: Devices
+  - name: Alarms
+  - name: Inspections
+  - name: Dashboard
+
+paths:
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: User login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponseEnvelope'
+
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Get current user
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponseEnvelope'
+
+  /users:
+    get:
+      tags: [Auth]
+      summary: List users (admin only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: role
+          schema:
+            type: string
+            enum: [admin, inspector]
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserListResponseEnvelope'
+        '403':
+          description: Forbidden
+
+  /pipelines:
+    get:
+      tags: [Pipelines]
+      summary: List pipelines
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: type
+          schema:
+            type: string
+        - in: query
+          name: keyword
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineListResponseEnvelope'
+    post:
+      tags: [Pipelines]
+      summary: Create pipeline (admin only)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePipelineBody'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineDetailResponseEnvelope'
+        '403':
+          description: Forbidden
+
+  /pipelines/{id}:
+    get:
+      tags: [Pipelines]
+      summary: Get pipeline detail
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PipelineDetailResponseEnvelope'
+        '404':
+          description: Not found
+
+  /devices:
+    get:
+      tags: [Devices]
+      summary: List devices
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceListResponseEnvelope'
+    post:
+      tags: [Devices]
+      summary: Create device (admin only)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDeviceBody'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceDetailResponseEnvelope'
+        '403':
+          description: Forbidden
+
+  /devices/{id}:
+    get:
+      tags: [Devices]
+      summary: Get device detail
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceDetailResponseEnvelope'
+        '404':
+          description: Not found
+
+  /alarms:
+    get:
+      tags: [Alarms]
+      summary: List alarms
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: level
+          schema:
+            type: string
+            enum: [low, medium, high, critical]
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [open, ack, closed]
+        - in: query
+          name: assignmentStatus
+          schema:
+            type: string
+            enum: [unassigned, assigned]
+        - in: query
+          name: assigneeId
+          description: admin 可选过滤；inspector 请求会被服务端强制为当前用户
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlarmListResponseEnvelope'
+
+  /alarms/{id}/events:
+    get:
+      tags: [Alarms]
+      summary: List alarm events
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlarmEventListResponseEnvelope'
+        '403':
+          description: Forbidden
+        '404':
+          description: Alarm not found
+
+  /alarms/{id}/status:
+    patch:
+      tags: [Alarms]
+      summary: Update alarm status (admin only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [open, ack, closed]
+                comment:
+                  type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlarmItemResponseEnvelope'
+        '403':
+          description: Forbidden
+        '409':
+          description: Invalid status transition
+
+
+  /alarms/{id}/assignee:
+    patch:
+      tags: [Alarms]
+      summary: Assign alarm to inspector (admin only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assigneeId]
+              properties:
+                assigneeId:
+                  type: string
+                  nullable: true
+                comment:
+                  type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlarmItemResponseEnvelope'
+        '403':
+          description: Forbidden
+        '409':
+          description: Closed alarm cannot be assigned
+
+
+  /alarms/mock:
+    post:
+      tags: [Alarms]
+      summary: Create mock alarm (admin only)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                level:
+                  type: string
+                  enum: [low, medium, high, critical]
+                targetType:
+                  type: string
+                  enum: [pipeline, device]
+                targetId:
+                  type: string
+                content:
+                  type: string
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlarmItemResponseEnvelope'
+        '403':
+          description: Forbidden
+
+
+  /inspections:
+    get:
+      tags: [Inspections]
+      summary: List inspections
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: targetId
+          schema:
+            type: string
+        - in: query
+          name: inspectorId
+          description: admin 可选过滤；inspector 请求会被服务端强制为当前用户
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InspectionListResponseEnvelope'
+    post:
+      tags: [Inspections]
+      summary: Create inspection (inspector only)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateInspectionBody'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InspectionItemResponseEnvelope'
+        '400':
+          description: Invalid payload
+        '403':
+          description: Forbidden
+        '404':
+          description: Pipeline/Device/Alarm not found
+
+
+  /dashboard/overview:
+    get:
+      tags: [Dashboard]
+      summary: Dashboard overview
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: from
+          schema:
+            type: string
+            format: date-time
+        - in: query
+          name: to
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardOverviewResponseEnvelope'
+        '400':
+          description: Invalid date range
+        '403':
+          description: Forbidden
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    EnvelopeBase:
+      type: object
+      required: [code, message, requestId]
+      properties:
+        code:
+          type: integer
+          example: 0
+        message:
+          type: string
+          example: ok
+        requestId:
+          type: string
+          example: req_xxx
+
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        role:
+          type: string
+          enum: [admin, inspector]
+
+    LoginResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/EnvelopeBase'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                accessToken:
+                  type: string
+                user:
+                  $ref: '#/components/schemas/User'
+
+    MeResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/EnvelopeBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/User'
+
+    UserListResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/EnvelopeBase'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/User'
+
+    Position:
+      type: array
+      minItems: 3
+      maxItems: 3
+      items:
+        type: number
+
+    PipelineSummary:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+        status:
+          type: string
+          enum: [normal, warning]
+        diameter:
+          type: integer
+        material:
+          type: string
+        points:
+          type: array
+          items:
+            $ref: '#/components/schemas/Position'
+
+    PipelineDetail:
+      allOf:
+        - $ref: '#/components/schemas/PipelineSummary'
+        - type: object
+          properties:
+            depth:
+              type: number
+            length:
+              type: number
+            connectedDeviceIds:
+              type: array
+              items:
+                type: string
+            latestAlarmId:
+              type: string
+              nullable: true
+            updatedAt:
+              type: string
+              format: date-time
+
+    CreatePipelineBody:
+      type: object
+      required: [name, type, diameter, material, points]
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+        diameter:
+          type: integer
+        material:
+          type: string
+        points:
+          type: array
+          minItems: 2
+          items:
+            $ref: '#/components/schemas/Position'
+
+    DeviceSummary:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+        status:
+          type: string
+          enum: [normal, warning]
+        position:
+          $ref: '#/components/schemas/Position'
+        pipelineId:
+          type: string
+
+    DeviceLatestInspection:
+      type: object
+      properties:
+        id:
+          type: string
+        riskScore:
+          type: integer
+        result:
+          type: string
+          enum: [ok, need_follow_up, critical]
+        createdAt:
+          type: string
+          format: date-time
+
+    DeviceDetail:
+      allOf:
+        - $ref: '#/components/schemas/DeviceSummary'
+        - type: object
+          properties:
+            manufacturer:
+              type: string
+              nullable: true
+            installDate:
+              type: string
+              nullable: true
+            latestInspection:
+              allOf:
+                - $ref: '#/components/schemas/DeviceLatestInspection'
+              nullable: true
+            latestAlarmId:
+              type: string
+              nullable: true
+            updatedAt:
+              type: string
+              format: date-time
+
+    CreateDeviceBody:
+      type: object
+      required: [name, type, status, position, pipelineId]
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+        status:
+          type: string
+          enum: [normal, warning]
+        position:
+          $ref: '#/components/schemas/Position'
+        pipelineId:
+          type: string
+        manufacturer:
+          type: string
+        installDate:
+          type: string
+
+    AlarmItem:
+      type: object
+      properties:
+        id:
+          type: string
+        level:
+          type: string
+          enum: [low, medium, high, critical]
+        status:
+          type: string
+          enum: [open, ack, closed]
+        targetType:
+          type: string
+          enum: [pipeline, device]
+        targetId:
+          type: string
+        content:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        comment:
+          type: string
+          nullable: true
+        assignmentStatus:
+          type: string
+          enum: [unassigned, assigned]
+        assigneeId:
+          type: string
+          nullable: true
+        assigneeName:
+          type: string
+          nullable: true
+        assignedById:
+          type: string
+          nullable: true
+        assignedByName:
+          type: string
+          nullable: true
+        assignedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    AlarmEventItem:
+      type: object
+      properties:
+        id:
+          type: string
+        alarmId:
+          type: string
+        eventType:
+          type: string
+        fromStatus:
+          type: string
+          enum: [open, ack, closed]
+          nullable: true
+        toStatus:
+          type: string
+          enum: [open, ack, closed]
+          nullable: true
+        comment:
+          type: string
+          nullable: true
+        operatorId:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    PipelineListResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/EnvelopeBase'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/PipelineSummary'
+
+    PipelineDetailResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/EnvelopeBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/PipelineDetail'
+
+    DeviceListResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/EnvelopeBase'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/DeviceSummary'
+
+    DeviceDetailResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/EnvelopeBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/DeviceDetail'
+
+    AlarmListResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/EnvelopeBase'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/AlarmItem'
+
+
+    AlarmItemResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/EnvelopeBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/AlarmItem'
+
+    InspectionItem:
+      type: object
+      properties:
+        id:
+          type: string
+        targetType:
+          type: string
+          enum: [pipeline, device]
+        targetId:
+          type: string
+        riskScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+        result:
+          type: string
+          enum: [ok, need_follow_up, critical]
+        content:
+          type: string
+        inspectorId:
+          type: string
+        inspectorName:
+          type: string
+        sourceAlarmId:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateInspectionBody:
+      type: object
+      required: [targetType, targetId, riskScore, result, content]
+      properties:
+        targetType:
+          type: string
+          enum: [pipeline, device]
+        targetId:
+          type: string
+        riskScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+        result:
+          type: string
+          enum: [ok, need_follow_up, critical]
+        content:
+          type: string
+        sourceAlarmId:
+          type: string
+
+    InspectionListResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/EnvelopeBase'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/InspectionItem'
+
+    InspectionItemResponseEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/EnvelopeBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/InspectionItem'

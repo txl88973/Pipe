@@ -1,0 +1,120 @@
+// Prisma Client 生成配置：用于在 TypeScript 中类型安全地访问数据库。
+generator client {
+  provider = "prisma-client-js"
+}
+
+// 数据源配置：当前使用 PostgreSQL，连接串来自 DATABASE_URL。
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// 用户表：系统登录主体，同时承载角色（admin / inspector）。
+model User {
+  id                String       @id @default(cuid())
+  username          String       @unique
+  passwordHash      String
+  role              String
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+  inspections       Inspection[]
+  assignedAlarms    Alarm[]      @relation("AlarmAssignee")
+  assignedByAlarms  Alarm[]      @relation("AlarmAssignedBy")
+}
+
+// 管线表：管网主数据。points 为 JSON（[lng, lat, alt] 点集合）。
+model Pipeline {
+  id            String   @id
+  name          String
+  type          String
+  status        String
+  diameter      Int
+  material      String
+  depth         Float
+  length        Float
+  points        Json
+  latestAlarmId String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  devices       Device[]
+}
+
+// 设备表：挂载在 Pipeline 下的设备点位数据。
+model Device {
+  id            String   @id
+  name          String
+  type          String
+  status        String
+  position      Json
+  pipelineId    String
+  manufacturer  String?
+  installDate   String?
+  latestAlarmId String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  pipeline      Pipeline @relation(fields: [pipelineId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([pipelineId])
+}
+
+// 巡检表：巡检执行结果，可选关联来源告警 sourceAlarmId。
+model Inspection {
+  id            String   @id @default(cuid())
+  targetType    String
+  targetId      String
+  riskScore     Int
+  result        String
+  content       String
+  inspectorId   String
+  sourceAlarmId String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  inspector User @relation(fields: [inspectorId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([targetId])
+  @@index([inspectorId])
+}
+
+// 告警表：告警主记录（状态、指派、目标对象）。
+model Alarm {
+  id               String       @id
+  level            String
+  status           String
+  targetType       String
+  targetId         String
+  content          String
+  comment          String?
+  assigneeId       String?
+  assignedById     String?
+  assignedAt       DateTime?
+  assignmentStatus String       @default("unassigned")
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  events           AlarmEvent[]
+  assignee         User?        @relation("AlarmAssignee", fields: [assigneeId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  assignedBy       User?        @relation("AlarmAssignedBy", fields: [assignedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([level])
+  @@index([status])
+  @@index([targetType, targetId])
+  @@index([assigneeId])
+  @@index([assignmentStatus])
+}
+
+// 告警事件表：告警生命周期流水（created/status_changed/assigned...）。
+model AlarmEvent {
+  id         String   @id @default(cuid())
+  alarmId    String
+  eventType  String
+  fromStatus String?
+  toStatus   String?
+  comment    String?
+  operatorId String?
+  createdAt  DateTime @default(now())
+
+  alarm Alarm @relation(fields: [alarmId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([alarmId])
+  @@index([createdAt])
+}

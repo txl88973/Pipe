@@ -1,0 +1,63 @@
+name: ${COMPOSE_PROJECT_NAME:-pipeops}
+
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-pipeops}
+      POSTGRES_USER: ${POSTGRES_USER:-pipeops}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pipeops}
+    ports:
+      - "${DB_HOST_PORT:-55433}:5432"
+    volumes:
+      - pipeops_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pipeops} -d ${POSTGRES_DB:-pipeops}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: ${API_CONTAINER_PORT:-3001}
+      JWT_SECRET: ${JWT_SECRET:-pipeops-dev-secret}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-pipeops}:${POSTGRES_PASSWORD:-pipeops}@db:5432/${POSTGRES_DB:-pipeops}?schema=${POSTGRES_SCHEMA:-public}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${API_HOST_PORT:-13001}:${API_CONTAINER_PORT:-3001}"
+
+  swagger:
+    image: swaggerapi/swagger-ui:v5.17.14
+    restart: unless-stopped
+    environment:
+      SWAGGER_JSON: /spec/openapi.yaml
+    volumes:
+      - ./docs/openapi.yaml:/spec/openapi.yaml:ro
+    depends_on:
+      - api
+    ports:
+      - "${SWAGGER_HOST_PORT:-18081}:8080"
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:13001/api/v1}
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${WEB_HOST_PORT:-18080}:80"
+
+volumes:
+  pipeops_db_data:
