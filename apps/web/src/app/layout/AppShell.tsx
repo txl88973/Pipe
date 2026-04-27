@@ -15,7 +15,7 @@ import {
 } from 'antd';
 import { useMemo, useState, type PropsWithChildren } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useAuthStore } from '../../features/auth';
+import { logoutSession, useAuthStore } from '../../features/auth';
 import { useCreateMockAlarmMutation } from '../../features/alarms';
 import {
   SelectedEntityPanel,
@@ -139,10 +139,19 @@ export function AppShell({ children }: PropsWithChildren) {
     [pipelinesQuery.data],
   );
 
-  const onLogout = () => {// 退出登录
-    clearSession();
-    navigate('/login', { replace: true });// replace: true 表示替换历史记录，防止点返回又回到登录前页面
+  const onLogout = async () => {
+    try {
+      // 先通知后端清掉 HttpOnly refresh cookie
+      await logoutSession();
+    } finally {
+      // 无论后端是否已经成功响应，都要把前端内存态清掉，
+      // 避免用户继续带着旧的 accessToken 停留在已登录页面
+      clearSession();
+      navigate('/login', { replace: true });// replace: true 表示替换历史记录，防止点返回又回到登录前页面
+    }
   };
+
+
 
   const openPipelineModal = () => {// 预填默认值
     pipelineForm.setFieldsValue({

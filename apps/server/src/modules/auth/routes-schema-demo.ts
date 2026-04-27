@@ -128,7 +128,9 @@ export async function authRoutes(app: FastifyInstance) {// app参数是一个Fas
         sub: user.id,
         name: user.name,
         role: user.role,
+        tokenType: 'access',
       };
+
 
       const accessToken = await reply.jwtSign(payload, {
         expiresIn: '12h',

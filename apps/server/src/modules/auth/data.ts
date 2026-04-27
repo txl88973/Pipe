@@ -72,6 +72,17 @@ export async function verifyAuthUser(username: string, password: string): Promis
   return toPublicUser(user);// 成功返回公开用户对象
 }
 
+/**
+ * 根据用户 id 返回公开用户信息
+ *
+ * 用途：
+ * - /auth/me
+ * - /auth/refresh
+ *
+ * 和 verifyAuthUser 的区别：
+ * - verifyAuthUser 是“用户名密码校验登录”
+ * - getPublicUserById 是“已经知道用户 id，再回查用户”
+ */
 // 根据用户id查公开用户信息
 export async function findPublicUserById(id: string): Promise<PublicUser | null> {
   const user = await prisma.user.findUnique({
