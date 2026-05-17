@@ -32,7 +32,9 @@ type AlarmSocketClient = {
 };
 
 type AlarmClientMessage = {
+  type?: string;
   event?: string;
+  timestamp?: number;
 };
 
 type PublishAlarmOptions = {// 额外参数
@@ -42,6 +44,27 @@ type PublishAlarmOptions = {// 额外参数
 // 进程内连接池（单实例内有效；多实例部署需外接消息总线做广播同步）。
 const clients = new Set<AlarmSocketClient>();
 const WS_OPEN_STATE = 1;// WebSocket 的“已打开”状态码
+const WS_UNAUTHORIZED_CLOSE_CODE = 4401;
+
+function createConnectionId() {
+  return `conn_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function createEventId() {
+  return `evt_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function toServerAlarmType(event: AlarmStreamEventName, alarm: AlarmItem) {
+  if (event === 'alarm_created') {
+    return 'alarm.created';
+  }
+
+  if (alarm.status === 'closed') {
+    return 'alarm.closed';
+  }
+
+  return 'alarm.updated';
+}
 
 // 统一 JSON 发送封装：仅对 OPEN 状态连接发送，避免向已关闭连接写数据。
 function sendJson(socket: AlarmSocket, payload: unknown) {
@@ -54,7 +77,8 @@ function sendJson(socket: AlarmSocket, payload: unknown) {
 
 // 解析客户端消息，兼容两种格式：
 // 1) 纯字符串："subscribe_alarm_stream"
-// 2) JSON：{ "event": "subscribe_alarm_stream" }
+// 2) 旧 JSON：{ "event": "subscribe_alarm_stream" }
+// 3) 新 JSON：{ "type": "ping" }
 function parseClientEvent(raw: string): string | null {
   if (raw === 'subscribe_alarm_stream') {
     return 'subscribe_alarm_stream';
@@ -62,9 +86,19 @@ function parseClientEvent(raw: string): string | null {
 
   try {
     const parsed = JSON.parse(raw) as AlarmClientMessage;
+
+    if (parsed.type === 'ping') {
+      return 'ping';
+    }
+
     if (typeof parsed.event === 'string') {
       return parsed.event;
     }
+
+    if (typeof parsed.type === 'string') {
+      return parsed.type;
+    }
+
     return null;
   } catch {
     return null;
@@ -105,9 +139,9 @@ export function registerAlarmSocketRoute(app: FastifyInstance) {
     const query = request.query as { token?: string | string[] };
     const token = Array.isArray(query.token) ? query.token[0] : query.token;
 
-    // token 缺失：直接按策略违规关闭（1008）。
+    // token 缺失：直接用自定义未授权 close code 关闭。
     if (!token) {
-      socket.close(1008, 'Unauthorized');
+      socket.close(WS_UNAUTHORIZED_CLOSE_CODE, 'Unauthorized');
       return;
     }
 
@@ -117,7 +151,7 @@ export function registerAlarmSocketRoute(app: FastifyInstance) {
     try {
       user = app.jwt.verify<JwtPayload>(token);
     } catch {
-      socket.close(1008, 'Unauthorized');
+      socket.close(WS_UNAUTHORIZED_CLOSE_CODE, 'Unauthorized');
       return;
     }
 
@@ -130,8 +164,13 @@ export function registerAlarmSocketRoute(app: FastifyInstance) {
     // 鉴权通过后纳入连接池。
     clients.add(client);
 
+    const connectionId = createConnectionId();
+
     sendJson(socket, {
+      type: 'connected',
       event: 'connected',
+      connectionId,
+      timestamp: Date.now(),
       data: {
         user: {
           id: user.sub,
@@ -150,10 +189,21 @@ export function registerAlarmSocketRoute(app: FastifyInstance) {
             : '';
       const event = parseClientEvent(text);
 
-      if (event === 'subscribe_alarm_stream') {
+      if (event === 'ping') {
+        sendJson(socket, {
+          type: 'pong',
+          event: 'pong',
+          timestamp: Date.now(),
+        });
+        return;
+      }
+
+      if (event === 'subscribe_alarm_stream' || event === 'subscribe') {
         client.subscribed = true;
         sendJson(socket, {
+          type: 'subscribed',
           event: 'subscribed',
+          timestamp: Date.now(),
           data: { ok: true },
         });
       }
@@ -178,9 +228,17 @@ export function registerAlarmSocketRoute(app: FastifyInstance) {
  * 3) 其余连接发送统一 payload
  */
 export function publishAlarmEvent(event: AlarmStreamEventName, alarm: AlarmItem, options?: PublishAlarmOptions) {
+  const timestamp = Date.now();
+  const eventId = createEventId();
+  const type = toServerAlarmType(event, alarm);
   const payload = {
+    type,
     event,
+    eventId,
+    alarmId: alarm.id,
+    timestamp,
     data: alarm,
+    payload: alarm,
   };
 
   for (const client of clients) {// 遍历当前所有连接

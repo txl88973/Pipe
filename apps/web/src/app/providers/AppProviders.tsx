@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { useEffect, type PropsWithChildren } from 'react';
 import { refreshSession } from '../../features/auth/api';
+import { alarmQueryKeys } from '../../features/alarms';
 import { useAuthStore } from '../../features/auth';
 import { createAlarmSocketClient } from '../../services/websocket/alarmSocket';
 import { useUIStore } from '../store/uiStore';
@@ -86,12 +87,15 @@ function AlarmStreamBridge() {
       return;
     }
 
-    const socketClient = createAlarmSocketClient(accessToken, {
-      onAlarmEvent: ({ event, data }) => {
-        // WS 只做“有变化”通知，权威数据仍然由 HTTP 查询返回
+    const socketClient = createAlarmSocketClient(() => useAuthStore.getState().accessToken, {
+      onAlarmEvent: ({ event, alarmId, data }) => {
+        // WS 只做“有变化”通知，权威数据仍然由 HTTP 查询返回。
+        // eventId 去重已经在 alarmSocket 内完成，重复事件不会走到这里。
         void queryClient.invalidateQueries({ queryKey: ['alarms'] });
+        void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+        void queryClient.invalidateQueries({ queryKey: alarmQueryKeys.events(alarmId) });
 
-        // 新告警到达时，触发明显的 UI 联动
+        // 新告警到达时，触发明显的 UI 联动。
         if (event === 'alarm_created') {
           setHighlightedAlarmId(data.id);
           setSelectedEntity({ type: data.targetType, id: data.targetId });
