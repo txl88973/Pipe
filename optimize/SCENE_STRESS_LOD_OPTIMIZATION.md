@@ -223,3 +223,24 @@ setDetailDrawerOpen(true);
 - LOD 使用 `ref.visible` 切换，没有在每帧 `setState`，避免 React 重渲染；
 - 选中设备没有重写全量 instance color，而是额外画一个 overlay，交互成本更可控；
 - 预处理模块只在 SceneCanvas runtime 内部使用，不从 light barrel 导出，避免破坏首屏 lazy 分包。
+
+## 本机 Chrome 硬件加速复测
+
+复测时间：2026-05-17。
+
+这组数据来自正常 Chrome 窗口，通过 Chrome DevTools MCP 打开 `http://localhost:5173/workspace?sceneStats=1` 采集，不使用 headless Chrome，也不使用 SwiftShader。复测前需要通过 `chrome://gpu` 确认 WebGL / WebGL2 为 Hardware accelerated；本次 `chrome://gpu` 显示 WebGL 为 Hardware accelerated，页面内 WebGL 和 WebGL2 renderer 均为 `ANGLE (Intel, Mesa Intel(R) Graphics (RPL-S), OpenGL 4.6)`。
+
+和 headless SwiftShader 数据不同，这组更接近真实用户环境。FPS 会受到显示器刷新率、窗口焦点、系统负载和当前 GPU 调度影响，因此更适合说明真实窗口下的量级，而不是和 SwiftShader 绝对值直接对齐。
+
+统计口径：
+
+- `RenderStatsLogger` 每 2 秒输出一次 `[scene-stats]`；
+- 初始稳定：进入页面后等待 10 秒，取 5 条 `[scene-stats]` 均值；
+- 旋转/缩放：脚本模拟 canvas 鼠标拖拽和滚轮缩放 10 秒，取 5 条 `[scene-stats]` 均值；
+- 远距离视角：点击顶视图并等待进入稳定远距离 LOD 后，再等待 5 秒，取 3 条 `[scene-stats]` 均值。
+
+| 场景 | FPS | Avg frame ms | Draw calls | Triangles | Geometries | Textures | JS heap MB | 备注 |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 初始稳定 | 60.8 | 16.46 | 244 | 216,712 | 518 | 7 | 102.4 | 正常 Chrome 窗口，10 秒稳定采样 |
+| 旋转/缩放 | 26.0 | 41.59 | 231 | 206,687 | 1,366 | 7 | 217.8 | 模拟鼠标拖拽和滚轮缩放 10 秒 |
+| 远距离视角 | 60.7 | 16.46 | 141 | 136,740 | 1,526 | 7 | 100.8 | 顶视图稳定后等待 5 秒采样 |
