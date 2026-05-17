@@ -19,6 +19,7 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],// 启用React支持，让 Vite 正确处理 React 项目里常见的内容
+  envDir: '../../',
   // 本地开发端口
   server: {
     port: 5173,
@@ -39,10 +40,18 @@ export default defineConfig({
   数据请求/状态管理一包
   其他杂项一包 */
   build: {
+    // 关闭 Vite 自动 modulepreload，避免 lazy 的 SceneCanvas 依赖被首屏提前拉取。
+    modulePreload: false,
     rollupOptions: {
       output: {
         // 按依赖来源分组，生成可长期缓存的 vendor chunk。
         manualChunks(id) {// id 可以理解为“当前正在被打包的模块路径”
+          // Vite 的动态 import 预加载 helper 不能落到 Three chunk，
+          // 否则入口包会为了这个 helper 静态引入 Three/R3F。
+          if (id.includes('vite/preload-helper')) {
+            return 'vendor-misc';
+          }
+
           // 业务代码交给 Vite 默认策略处理。
           if (!id.includes('node_modules')) {
             return undefined;

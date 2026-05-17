@@ -9,7 +9,7 @@ import { useAuthStore } from '../../features/auth/store';
 /**
  * API 基础地址
  */
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3001/api/v1';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:13001/api/v1';
 
 /**
  * 后端统一响应壳

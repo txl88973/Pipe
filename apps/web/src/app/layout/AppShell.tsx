@@ -17,12 +17,8 @@ import { useMemo, useState, type PropsWithChildren } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { logoutSession, useAuthStore } from '../../features/auth';
 import { useCreateMockAlarmMutation } from '../../features/alarms';
-import {
-  SelectedEntityPanel,
-  useCreateDeviceMutation,
-  useCreatePipelineMutation,
-  usePipelinesQuery,
-} from '../../features/scene';
+import { SelectedEntityPanel } from '../../features/scene/components/SelectedEntityPanel';
+import { useCreateDeviceMutation, useCreatePipelineMutation, usePipelinesQuery } from '../../features/scene/queries';
 import { useUIStore } from '../store/uiStore';
 
 /**

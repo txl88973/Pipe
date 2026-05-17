@@ -2,10 +2,12 @@ import { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom';
 import { GuestOnly, RequireAuth, RequireRole } from './guards';
 import { AppShell } from '../layout/AppShell';
-import { WorkspacePage } from '../../pages/workspace/WorkspacePage';
 
 // 非首屏页面按路由懒加载，降低首包体积。
-const AlarmsPage = lazy(() => 
+const WorkspacePage = lazy(() =>
+  import('../../pages/workspace/WorkspacePage').then((module) => ({ default: module.WorkspacePage })),
+);
+const AlarmsPage = lazy(() =>
   import('../../pages/alarms/AlarmsPage').then((module) => ({ default: module.AlarmsPage })),
 );
 const DashboardPage = lazy(() =>
@@ -14,7 +16,7 @@ const DashboardPage = lazy(() =>
 const InspectionsPage = lazy(() =>
   import('../../pages/inspections/InspectionsPage').then((module) => ({ default: module.InspectionsPage })),
 );
-const LoginPage = lazy(() => 
+const LoginPage = lazy(() =>
   import('../../pages/login/LoginPage').then((module) => ({ default: module.LoginPage })),
 );
 
@@ -58,6 +60,14 @@ function ProtectedLayout() {
   );
 }
 
+function WorkspaceRoute() {
+  return (
+    <Suspense fallback={routeFallback}>
+      <WorkspacePage />
+    </Suspense>
+  );
+}
+
 /**
  * 全局路由定义
  *
@@ -81,8 +91,8 @@ export function AppRouter() {
           />
 
           <Route element={<ProtectedLayout />}>
-            <Route path="/" element={<WorkspacePage />} />
-            <Route path="/workspace" element={<WorkspacePage />} />
+            <Route path="/" element={<WorkspaceRoute />} />
+            <Route path="/workspace" element={<WorkspaceRoute />} />
             <Route path="/inspections" element={<InspectionsPage />} />
             <Route
               path="/alarms"

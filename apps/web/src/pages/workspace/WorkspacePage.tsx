@@ -11,19 +11,17 @@ import {
   Typography,
   message,
 } from 'antd';
-import { useMemo, useState } from 'react';
+import { Suspense, lazy, useMemo, useState } from 'react';
 import { useAuthStore } from '../../features/auth';
 import { useUIStore } from '../../app/store/uiStore';
-import { unprojectScenePoint, type ScenePoint } from '../../features/scene/adapters/coordinate';// 场景坐标转换
-import {
-  SceneCanvas,// 场景组件
-  SceneToolbar,// 场景组件
-  useCameraPresets,// 场景数据请求
-  useCreatePipelineMutation,// 场景新增能力
-  useDevicesQuery,// 场景数据请求
-  usePipelinesQuery,
-  type SceneCameraApi,
-} from '../../features/scene';
+import { unprojectScenePoint, type ScenePoint } from '../../features/scene/adapters/coordinate'; // 场景坐标转换
+import { SceneToolbar } from '../../features/scene/components/SceneToolbar';
+import { useCameraPresets, type SceneCameraApi } from '../../features/scene/hooks/useCameraPresets';
+import { useCreatePipelineMutation, useDevicesQuery, usePipelinesQuery } from '../../features/scene/queries';
+
+const SceneCanvas = lazy(() =>
+  import('../../features/scene/components/SceneCanvas').then((module) => ({ default: module.SceneCanvas })),
+);
 
 /**
  * 工作台首页（3D 场景主页面）
@@ -47,6 +45,24 @@ const DEFAULT_PIPELINE_FORM: PipelineCreateForm = {// 表单默认值
   diameter: 200,
   material: 'PE',
 };
+
+function SceneCanvasFallback() {
+  return (
+    <div
+      style={{
+        height: 620,
+        width: '100%',
+        display: 'grid',
+        placeItems: 'center',
+        borderRadius: 8,
+        background: '#121619',
+        color: '#bfbfbf',
+      }}
+    >
+      三维场景加载中...
+    </div>
+  );
+}
 
 export function WorkspacePage() {
   // 相机 API 由 SceneCanvas 暴露，供工具栏触发预设视角。
@@ -170,15 +186,17 @@ export function WorkspacePage() {
         }
       >
         {loading ? <Spin style={{ marginBottom: 8 }} /> : null}
-        <SceneCanvas
-          drawMode={drawMode}
-          drawPoints={drawPoints}
-          pipelines={pipelines}
-          devices={devices}
-          onCameraReady={setCameraApi}
-          onDrawAddPoint={(point) => setDrawPoints((prev) => [...prev, point])}
-          onDrawFinish={finishDraw}
-        />
+        <Suspense fallback={<SceneCanvasFallback />}>
+          <SceneCanvas
+            drawMode={drawMode}
+            drawPoints={drawPoints}
+            pipelines={pipelines}
+            devices={devices}
+            onCameraReady={setCameraApi}
+            onDrawAddPoint={(point) => setDrawPoints((prev) => [...prev, point])}
+            onDrawFinish={finishDraw}
+          />
+        </Suspense>
       </Card>
 
       <Modal

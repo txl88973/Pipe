@@ -67,7 +67,7 @@ function createBuildingGeometry(ring: [number, number][], depth: number) {
 }
 
 export function BuildingLayer() {
-  const groundTexture = useTexture('/legacy/texture/school.png');
+  const groundTexture = useTexture('/legacy/texture/school.webp');
   const buildingsJson = useLoader(FileLoader, '/legacy/json/building.json') as string;
 
   const meshes = useMemo<BuildingMesh[]>(() => {
@@ -96,7 +96,7 @@ export function BuildingLayer() {
         <meshStandardMaterial color="#292421" />
       </mesh>
 
-      <mesh position={[+60, 1, +62]} rotation={[0, 0 , 0]} receiveShadow>
+      <mesh position={[+60, 1, +62]} rotation={[0, 0, 0]} receiveShadow>
         <boxGeometry args={[680, 0.1, 485]} />
         <meshBasicMaterial map={groundTexture} transparent opacity={0.56} />
       </mesh>

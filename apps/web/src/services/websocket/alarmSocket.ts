@@ -27,7 +27,7 @@ type AlarmSocketClient = {
  * - http://localhost:13001/api/v1 -> ws://localhost:13001/ws/alarms?token=...
  */
 function buildAlarmSocketUrl(token: string) {
-  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3001/api/v1';
+  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:13001/api/v1';
   const parsed = new URL(apiBaseUrl);// 把字符串 API 地址解析成 URL 对象,方便拿protocol、host
   const protocol = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
 

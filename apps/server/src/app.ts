@@ -48,6 +48,8 @@ export async function buildApp() {
        // 白名单：允许访问的前端地址
       const allowlist = [
         undefined, // 允许 非浏览器/无跨域场景（如Postman、curl、后端直接请求）
+        'http://localhost:5173',
+        'http://127.0.0.1:5173',
         'http://localhost:18080',
         'http://127.0.0.1:18080',
       ];
