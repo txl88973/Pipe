@@ -4,8 +4,7 @@ import { useTexture } from '@react-three/drei';
 import * as THREE from 'three';
 import { useAlarmsQuery } from '../../alarms/queries';
 import { useUIStore } from '../../../app/store/uiStore';
-import type { DeviceSummary, PipelineSummary } from '../types';
-import { projectLngLat, projectLngLatLine } from '../adapters/coordinate';
+import type { RenderDevice, RenderPipeline } from '../runtime/prepareSceneData';
 
 /**
  * 告警脉冲图层（AlarmPulseLayer）
@@ -17,8 +16,8 @@ import { projectLngLat, projectLngLatLine } from '../adapters/coordinate';
  */
 
 type AlarmPulseLayerProps = {
-  pipelines: PipelineSummary[];
-  devices: DeviceSummary[];
+  pipelines: RenderPipeline[];
+  devices: RenderDevice[];
 };
 
 type PulseMarkerProps = {
@@ -69,41 +68,31 @@ export function AlarmPulseLayer({ pipelines, devices }: AlarmPulseLayerProps) {
   // 把业务对象 ID 映射为可渲染位置（设备点 / 管线中心点）。
   const markers = useMemo(() => {
     const alarms = alarmsQuery.data ?? [];
+    const deviceById = new Map(devices.map((device) => [device.id, device]));
+    const pipelineById = new Map(pipelines.map((pipeline) => [pipeline.id, pipeline]));
 
     return alarms
       .map((alarm) => {
         if (alarm.targetType === 'device') {
-          // 设备告警：直接取设备点位。
-          const device = devices.find((item) => item.id === alarm.targetId);
+          const device = deviceById.get(alarm.targetId);
           if (!device) {
             return null;
           }
-          const [x, y, z] = projectLngLat(device.position);
+
           return {
             id: alarm.id,
-            position: [x, y + 3, z] as [number, number, number],
+            position: [device.position.x, device.position.y + 3, device.position.z] as [number, number, number],
           };
         }
 
-        // 管线告警：取整条管线投影后中心点，作为脉冲锚点。
-        const pipeline = pipelines.find((item) => item.id === alarm.targetId);
-        if (!pipeline || pipeline.points.length === 0) {
+        const pipeline = pipelineById.get(alarm.targetId);
+        if (!pipeline) {
           return null;
         }
 
-        const projected = projectLngLatLine(pipeline.points, 7);
-        const avg = projected.reduce(
-          (acc, point) => [acc[0] + point[0], acc[1] + point[1], acc[2] + point[2]] as [number, number, number],
-          [0, 0, 0],
-        );
-
         return {
           id: alarm.id,
-          position: [
-            avg[0] / projected.length,
-            avg[1] / projected.length,
-            avg[2] / projected.length,
-          ] as [number, number, number],
+          position: [pipeline.center.x, pipeline.center.y, pipeline.center.z] as [number, number, number],
         };
       })
       .filter((item): item is { id: string; position: [number, number, number] } => Boolean(item));

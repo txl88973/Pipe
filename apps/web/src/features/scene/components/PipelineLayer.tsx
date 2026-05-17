@@ -1,29 +1,42 @@
-import { useTexture } from '@react-three/drei';
-import { useFrame } from '@react-three/fiber';
-import { useEffect, useMemo, useRef } from 'react';
-import { CatmullRomCurve3, MeshStandardMaterial, RepeatWrapping, Texture, Vector3 } from 'three';
-import type { PipelineSummary } from '../types';
-import { projectLngLatLine } from '../adapters/coordinate';
+import { Line, useTexture } from '@react-three/drei';
+import { useFrame, type ThreeEvent } from '@react-three/fiber';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { CatmullRomCurve3, Mesh, MeshStandardMaterial, RepeatWrapping, Texture } from 'three';
+import type { Line2, LineSegments2 } from 'three-stdlib';
 import { useUIStore } from '../../../app/store/uiStore';
+import type { RenderPipeline } from '../runtime/prepareSceneData';
 
 /**
  * 管线图层（PipelineLayer）
  *
- * 这个文件做三件事：
- * 1) 把后端返回的经纬度折线投影到场景坐标系
- * 2) 用 tubeGeometry 生成“有厚度的三维管线”
- * 3) 处理 hover/selected 高亮与点击联动详情
+ * 运行时优化重点：
+ * - 管线路径不同，不适合 InstancedMesh；
+ * - 近距离保留 TubeGeometry 视觉质量；
+ * - 中远距离切到 Line 或隐藏 branch，降低三角面和 draw call；
+ * - LOD 通过 ref.visible 切换，不在每帧 setState。
  */
 
+const PIPE_TUBE_DISTANCE = 450;
+const PIPE_BRANCH_LINE_DISTANCE = 850;
+const PIPE_MAIN_LINE_DISTANCE = 1600;
+
 type PipelineLayerProps = {
-  interactive?: boolean;// 是否允许交互，默认可交互
-  pipelines: PipelineSummary[];// 所有要渲染的管线数据
+  interactive?: boolean;
+  pipelines: RenderPipeline[];
 };
 
-type PipelineMeshProps = {// 单条管线渲染需要
+type PipelineRuntimeRef = {
+  pipeline: RenderPipeline;
+  tube: Mesh | null;
+  line: Line2 | LineSegments2 | null;
+  material: MeshStandardMaterial | null;
+};
+
+type PipelineMeshProps = {
   interactive: boolean;
-  pipeline: PipelineSummary;
+  pipeline: RenderPipeline;
   baseTexture: Texture;
+  onRegister: (id: string, runtimeRef: PipelineRuntimeRef | null) => void;
 };
 
 // 按业务类型给不同主色，便于在场景里快速区分管线属性。
@@ -40,117 +53,213 @@ function getPipelineColor(type: string) {
   }
 }
 
+function getPipelineLineWidth(pipeline: RenderPipeline, isActive: boolean) {
+  if (isActive) {
+    return 2.6;
+  }
+
+  return pipeline.lodLevel === 'main' ? 1.8 : 1.2;
+}
+
 // 复制基础纹理并开启 repeat，让 UV 偏移时出现“流动条纹”效果。
 function buildFlowTexture(baseTexture: Texture) {
-  const texture = baseTexture.clone();// 克隆一份纹理
-  texture.wrapS = RepeatWrapping;// 在横向允许重复铺贴
-  texture.wrapT = RepeatWrapping;// 在纵向允许重复铺贴
-  texture.repeat.set(20, 1);// 横向重复20次，纵向重复1次
+  const texture = baseTexture.clone();
+  texture.wrapS = RepeatWrapping;
+  texture.wrapT = RepeatWrapping;
+  texture.repeat.set(20, 1);
   texture.needsUpdate = true;
   return texture;
 }
 
-// 单条管线渲染
-function PipelineMesh({ interactive, pipeline, baseTexture }: PipelineMeshProps) {
-  const materialRef = useRef<MeshStandardMaterial | null>(null);// 保存实例材质
+function resolvePipelineVisibility(pipeline: RenderPipeline, distance: number, isActive: boolean) {
+  const mustKeepVisible = pipeline.isAlarm || isActive;
+
+  if (distance <= PIPE_TUBE_DISTANCE) {
+    return { line: false, tube: true };
+  }
+
+  if (distance <= PIPE_BRANCH_LINE_DISTANCE) {
+    if (pipeline.lodLevel === 'main') {
+      return { line: false, tube: true };
+    }
+
+    return { line: true, tube: false };
+  }
+
+  if (pipeline.lodLevel === 'main' && distance <= PIPE_MAIN_LINE_DISTANCE) {
+    return { line: true, tube: false };
+  }
+
+  if (mustKeepVisible) {
+    return { line: true, tube: false };
+  }
+
+  return { line: false, tube: false };
+}
+
+function PipelineMesh({ interactive, pipeline, baseTexture, onRegister }: PipelineMeshProps) {
+  const tubeRef = useRef<Mesh | null>(null);
+  const lineRef = useRef<Line2 | LineSegments2 | null>(null);
+  const materialRef = useRef<MeshStandardMaterial | null>(null);
   const hoveredEntity = useUIStore((state) => state.hoveredEntity);
   const selectedEntity = useUIStore((state) => state.selectedEntity);
   const setHoveredEntity = useUIStore((state) => state.setHoveredEntity);
   const setSelectedEntity = useUIStore((state) => state.setSelectedEntity);
   const setDetailDrawerOpen = useUIStore((state) => state.setDetailDrawerOpen);
 
-  // 管线处于 hover 或 selected 任一状态时，统一按 active 样式渲染。
   const isHovered = hoveredEntity?.type === 'pipeline' && hoveredEntity.id === pipeline.id;
   const isSelected = selectedEntity?.type === 'pipeline' && selectedEntity.id === pipeline.id;
   const isActive = isSelected || isHovered;
+  const color = isActive ? '#ff7a45' : getPipelineColor(pipeline.raw.type);
 
-  // CatmullRomCurve3: 把点序列拟合为平滑曲线，供 tubeGeometry 挤出管体。
-  const curve = useMemo(() => {
-    const projected = projectLngLatLine(pipeline.points, 7).map((point) => new Vector3(point[0], point[1], point[2]));
-    return new CatmullRomCurve3(projected);
-  }, [pipeline.points]);
+  // CatmullRomCurve3 只在管线点变化时创建，避免 render 时重复投影和构造 Vector3。
+  const curve = useMemo(() => new CatmullRomCurve3(pipeline.vectorPoints), [pipeline.vectorPoints]);
 
   // 每条管线使用独立纹理实例，避免 offset 动画互相影响。
-  const texture = useMemo(() => buildFlowTexture(baseTexture), [baseTexture]);// 给当前这条管线创建自己的流动纹理副本
+  const texture = useMemo(() => buildFlowTexture(baseTexture), [baseTexture]);
 
-  useEffect(() => () => texture.dispose(), [texture]);// 组件卸载时，把当前纹理释放掉，避免 GPU 资源泄漏
+  useEffect(() => () => texture.dispose(), [texture]);
 
-  const radius = Math.max(0.7, pipeline.diameter / 260);
-  const segments = Math.max(12, pipeline.points.length * 10);
+  useEffect(() => {
+    onRegister(pipeline.id, {
+      pipeline,
+      tube: tubeRef.current,
+      line: lineRef.current,
+      material: materialRef.current,
+    });
 
-  // 通过持续修改 map.offset.x 形成“流向”动画。
-  useFrame((_state, delta) => {
-    if (!materialRef.current?.map) {
+    return () => onRegister(pipeline.id, null);
+  }, [onRegister, pipeline]);
+
+  const handlePointerOut = (event: ThreeEvent<PointerEvent>) => {
+    if (!interactive) {
       return;
     }
 
-    const flowSpeed = pipeline.type === 'gas' ? 0.81 : 0.57;
-    materialRef.current.map.offset.x -= delta * flowSpeed;
-  });
+    event.stopPropagation();
+    setHoveredEntity(null);
+  };
+
+  const handlePointerOver = (event: ThreeEvent<PointerEvent>) => {
+    if (!interactive) {
+      return;
+    }
+
+    event.stopPropagation();
+    setHoveredEntity({ type: 'pipeline', id: pipeline.id });
+  };
+
+  const handleSelect = (event: ThreeEvent<MouseEvent>) => {
+    if (!interactive) {
+      return;
+    }
+
+    event.stopPropagation();
+    setSelectedEntity({ type: 'pipeline', id: pipeline.id });
+    setDetailDrawerOpen(true);
+  };
 
   return (
-    <mesh
-      castShadow
-      receiveShadow
-      onPointerOut={(event) => {
-        if (!interactive) {
-          return;
-        }
+    <group>
+      <mesh
+        ref={tubeRef}
+        castShadow
+        receiveShadow
+        onPointerOut={handlePointerOut}
+        onPointerOver={handlePointerOver}
+        onClick={handleSelect}
+        onDoubleClick={handleSelect}
+      >
+        <tubeGeometry args={[curve, pipeline.segments, pipeline.radius, pipeline.lodLevel === 'main' ? 12 : 8, false]} />
+        <meshStandardMaterial
+          ref={materialRef}
+          map={texture}
+          transparent
+          opacity={isActive ? 1 : 0.92}
+          color={color}
+          emissive={isActive || pipeline.isAlarm ? '#7a2b00' : '#000000'}
+          metalness={0.2}
+          roughness={0.45}
+        />
+      </mesh>
 
-        // draw 模式会把 interactive 置 false，此时不应抢占交互焦点。
-        event.stopPropagation();
-        setHoveredEntity(null);
-      }}
-      onPointerOver={(event) => {
-        if (!interactive) {
-          return;
-        }
-
-        event.stopPropagation();
-        setHoveredEntity({ type: 'pipeline', id: pipeline.id });
-      }}
-      onClick={(event) => {
-        if (!interactive) {
-          return;
-        }
-
-        event.stopPropagation();
-        setSelectedEntity({ type: 'pipeline', id: pipeline.id });
-        setDetailDrawerOpen(true);
-      }}
-      onDoubleClick={(event) => {
-        if (!interactive) {
-          return;
-        }
-
-        event.stopPropagation();
-        setSelectedEntity({ type: 'pipeline', id: pipeline.id });
-        setDetailDrawerOpen(true);
-      }}
-    >
-      <tubeGeometry args={[curve, segments, radius, 20, false]} />
-      <meshStandardMaterial
-        ref={materialRef}
-        map={texture}
-        transparent
-        opacity={isActive ? 1 : 0.92}
-        color={isActive ? '#ff7a45' : getPipelineColor(pipeline.type)}
-        emissive={isActive ? '#7a2b00' : '#000000'}
-        metalness={0.2}
-        roughness={0.45}
+      <Line
+        ref={lineRef}
+        points={pipeline.vectorPoints}
+        color={color}
+        lineWidth={getPipelineLineWidth(pipeline, isActive)}
+        visible={false}
+        onPointerOut={handlePointerOut}
+        onPointerOver={handlePointerOver}
+        onClick={handleSelect}
+        onDoubleClick={handleSelect}
       />
-    </mesh>
+    </group>
   );
 }
 
 export function PipelineLayer({ interactive = true, pipelines }: PipelineLayerProps) {
   // 延用 legacy 纹理资源，减少重做美术素材成本。
   const baseTexture = useTexture('/legacy/texture/liu3.jpg');
+  const runtimeRefs = useRef(new Map<string, PipelineRuntimeRef>());
+  const lodElapsed = useRef(0);
+
+  const registerRuntimeRef = useCallback((id: string, runtimeRef: PipelineRuntimeRef | null) => {
+    if (!runtimeRef) {
+      runtimeRefs.current.delete(id);
+      return;
+    }
+
+    runtimeRefs.current.set(id, runtimeRef);
+  }, []);
+
+  useFrame(({ camera }, delta) => {
+    runtimeRefs.current.forEach((runtimeRef) => {
+      if (!runtimeRef.material?.map) {
+        return;
+      }
+
+      const flowSpeed = runtimeRef.pipeline.raw.type === 'gas' ? 0.81 : 0.57;
+      runtimeRef.material.map.offset.x -= delta * flowSpeed;
+    });
+
+    lodElapsed.current += delta;
+
+    if (lodElapsed.current < 0.2) {
+      return;
+    }
+
+    lodElapsed.current = 0;
+
+    const { hoveredEntity, selectedEntity } = useUIStore.getState();
+
+    runtimeRefs.current.forEach((runtimeRef) => {
+      const isActive =
+        (hoveredEntity?.type === 'pipeline' && hoveredEntity.id === runtimeRef.pipeline.id) ||
+        (selectedEntity?.type === 'pipeline' && selectedEntity.id === runtimeRef.pipeline.id);
+      const distance = camera.position.distanceTo(runtimeRef.pipeline.center);
+      const visibility = resolvePipelineVisibility(runtimeRef.pipeline, distance, isActive);
+
+      if (runtimeRef.tube) {
+        runtimeRef.tube.visible = visibility.tube;
+      }
+
+      if (runtimeRef.line) {
+        runtimeRef.line.visible = visibility.line;
+      }
+    });
+  });
 
   return (
     <group>
       {pipelines.map((pipeline) => (
-        <PipelineMesh key={pipeline.id} interactive={interactive} pipeline={pipeline} baseTexture={baseTexture} />
+        <PipelineMesh
+          key={pipeline.id}
+          interactive={interactive}
+          pipeline={pipeline}
+          baseTexture={baseTexture}
+          onRegister={registerRuntimeRef}
+        />
       ))}
     </group>
   );

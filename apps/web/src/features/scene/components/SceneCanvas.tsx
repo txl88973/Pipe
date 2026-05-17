@@ -4,14 +4,15 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Vector3 } from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import type { ScenePoint } from '../adapters/coordinate';
-import { projectLngLat, projectLngLatLine } from '../adapters/coordinate';
 import type { DeviceSummary, PipelineSummary } from '../types';
 import { useUIStore } from '../../../app/store/uiStore';
 import { AlarmPulseLayer } from './AlarmPulseLayer';
 import { BuildingLayer } from './BuildingLayer';
 import { DeviceLayer } from './DeviceLayer';
 import { PipelineLayer } from './PipelineLayer';
+import { RenderStatsLogger } from './RenderStatsLogger';
 import type { SceneCameraApi } from '../hooks/useCameraPresets';
+import { prepareSceneData, type PreparedSceneData } from '../runtime/prepareSceneData';
 
 /**
  * 场景渲染主容器
@@ -171,39 +172,27 @@ type SceneCanvasProps = {
 // 根据当前选中对象计算相机聚焦目标点。把“选中实体”变成“相机该看哪里”。
 function resolveFocusTarget(
   selectedEntity: { type: 'pipeline' | 'device'; id: string } | null,
-  pipelines: PipelineSummary[],
-  devices: DeviceSummary[],
+  preparedSceneData: PreparedSceneData,
 ): ScenePoint | null {
   if (!selectedEntity) {
     return null;
   }
 
   if (selectedEntity.type === 'device') {
-    const device = devices.find((item) => item.id === selectedEntity.id);// 找到这个设备
+    const device = preparedSceneData.deviceById.get(selectedEntity.id);
     if (!device) {
       return null;
     }
 
-    const [x, y, z] = projectLngLat(device.position);// 把设备地理坐标投影成场景坐标
-    return [x, y + 8, z];
+    return [device.position.x, device.position.y, device.position.z];
   }
 
-  const pipeline = pipelines.find((item) => item.id === selectedEntity.id);
-  if (!pipeline || pipeline.points.length === 0) {
+  const pipeline = preparedSceneData.pipelineById.get(selectedEntity.id);
+  if (!pipeline) {
     return null;
   }
 
-  const projected = projectLngLatLine(pipeline.points, 7);
-  const center = projected.reduce(// 把每个点加起来
-    (acc, point) => [acc[0] + point[0], acc[1] + point[1], acc[2] + point[2]] as ScenePoint,
-    [0, 0, 0],
-  );
-
-  return [
-    center[0] / projected.length,// 求平均得到中心点
-    center[1] / projected.length,
-    center[2] / projected.length,
-  ] as ScenePoint;
+  return [pipeline.center.x, pipeline.center.y, pipeline.center.z];
 }
 
 export function SceneCanvas({
@@ -220,10 +209,13 @@ export function SceneCanvas({
   const setHoveredEntity = useUIStore((state) => state.setHoveredEntity);
   const setSelectedEntity = useUIStore((state) => state.setSelectedEntity);
 
-  // 选中对象变化时，重新计算相机聚焦点。
+  // 场景运行时数据只在接口数据变化时预处理，避免渲染层重复做 Vector3 / bbox / length 计算。
+  const preparedSceneData = useMemo(() => prepareSceneData(pipelines, devices), [pipelines, devices]);
+
+  // 选中对象变化时，基于预处理后的索引快速计算相机聚焦点。
   const focusTarget = useMemo(
-    () => resolveFocusTarget(selectedEntity, pipelines, devices),
-    [selectedEntity, pipelines, devices],
+    () => resolveFocusTarget(selectedEntity, preparedSceneData),
+    [selectedEntity, preparedSceneData],
   );
 
   return (
@@ -251,14 +243,15 @@ export function SceneCanvas({
         <directionalLight position={[200, 900, -40]} intensity={0.45} />
 
         <SceneCameraController focusTarget={focusTarget} onReady={onCameraReady} />
+        <RenderStatsLogger />
 
         {/* 建筑底图层（静态） */}
         <BuildingLayer />
 
         {/* 业务图层：绘制模式下禁用对象交互，避免与加点冲突 */}
-        {layerVisibility.pipelines ? <PipelineLayer pipelines={pipelines} interactive={!drawMode} /> : null}
-        {layerVisibility.devices ? <DeviceLayer devices={devices} interactive={!drawMode} /> : null}
-        {layerVisibility.alarms ? <AlarmPulseLayer pipelines={pipelines} devices={devices} /> : null}
+        {layerVisibility.pipelines ? <PipelineLayer pipelines={preparedSceneData.pipelines} interactive={!drawMode} /> : null}
+        {layerVisibility.devices ? <DeviceLayer devices={preparedSceneData.devices} interactive={!drawMode} /> : null}
+        {layerVisibility.alarms ? <AlarmPulseLayer pipelines={preparedSceneData.pipelines} devices={preparedSceneData.devices} /> : null}
 
         {/* 绘制层：临时点位与线段预览 */}
         <DrawPipelineLayer points={drawPoints} />
